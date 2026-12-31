@@ -727,7 +727,12 @@
     URL.revokeObjectURL(a.href);
   });
 
-  // Debug console controls
+  const isDebugMode = new URLSearchParams(window.location.search).get("debug") === "1";
+  if (isDebugMode) {
+    el.debugToggleBtn.classList.remove("hidden");
+  }
+
+  // Debug console controls (shown only when ?debug=1)
   el.debugToggleBtn.addEventListener("click", () => {
     el.debugDrawer.classList.toggle("hidden");
     if (!el.debugDrawer.classList.contains("hidden")) {
