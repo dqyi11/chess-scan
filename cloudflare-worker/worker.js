@@ -30,7 +30,16 @@ Return ONLY valid JSON with this exact schema (no markdown fences):
   "notes": "Brief note if any part of the sheet was illegible or cut off"
 }`;
 
-const ALLOWED_MODELS = new Set(["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]);
+const ALLOWED_MODELS = new Set([
+  "gemini-3.8-flash",
+  "gemini-flash-latest",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-pro-preview",
+  "gemini-3-flash-preview",
+  "gemini-2.5-flash",
+  "gemini-2.5-pro",
+]);
 
 function corsHeaders(request, env) {
   const origin = request.headers.get("Origin") || "*";
@@ -95,8 +104,8 @@ export default {
 
     const imageBase64 = String(body.imageBase64 || "").trim();
     const mimeType = String(body.mimeType || "image/jpeg").trim();
-    const requestedModel = String(body.model || "gemini-2.5-flash").trim();
-    const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : "gemini-2.5-flash";
+    const requestedModel = String(body.model || "gemini-3.8-flash").trim();
+    const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : "gemini-3.8-flash";
 
     if (!imageBase64) {
       return jsonResponse({ error: "Missing imageBase64." }, 400, cors);

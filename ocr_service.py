@@ -70,7 +70,7 @@ def _extract_json_payload(text: str) -> Dict[str, Any]:
 def scan_scoresheet_gemini(
     image_bytes: bytes,
     api_key: str,
-    model: str = "gemini-2.5-flash",
+    model: str = "gemini-3.8-flash",
 ) -> Dict[str, Any]:
     """Call Gemini Vision API using google-genai SDK."""
     from google import genai
@@ -151,7 +151,7 @@ def scan_scoresheet(
                 "No Gemini API key found. Add your key in Settings (gear icon) or set GEMINI_API_KEY, "
                 "or use 'Try Sample Scoresheet' / 'Paste Moves' to test auto-correct immediately."
             )
-        return scan_scoresheet_gemini(image_bytes, gemini_key, model=model or "gemini-2.5-flash")
+        return scan_scoresheet_gemini(image_bytes, gemini_key, model=model or "gemini-3.8-flash")
 
     if chosen_provider == "openai":
         if not openai_key:

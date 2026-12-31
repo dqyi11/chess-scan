@@ -105,7 +105,7 @@ Return ONLY valid JSON with this exact schema (no markdown fences):
   }
 
   async function scanWithGemini(prepared, apiKey, model) {
-    const chosenModel = (model || "gemini-2.5-flash").trim();
+    const chosenModel = (model || "gemini-3.8-flash").trim();
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chosenModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
     const t0 = performance.now();
 
@@ -203,7 +203,7 @@ Return ONLY valid JSON with this exact schema (no markdown fences):
     if (!cleanUrl) {
       throw new Error("Please enter your Cloudflare Worker Proxy URL in Settings (gear icon).");
     }
-    const chosenModel = (model || "gemini-2.5-flash").trim();
+    const chosenModel = (model || "gemini-3.8-flash").trim();
     const headers = { "Content-Type": "application/json" };
     if (appPin && appPin.trim()) {
       headers["X-App-Pin"] = appPin.trim();
