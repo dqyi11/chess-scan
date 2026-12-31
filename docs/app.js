@@ -272,6 +272,27 @@
     el.summaryPills.innerHTML = pills.join("");
   }
 
+  function scrollMoveWithinContainer(wrap, btn) {
+    if (!wrap || !btn) return;
+    const wrapRect = wrap.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    const headerOffset = 34; // sticky thead height inside scoresheet-wrap
+    if (btnRect.top < wrapRect.top + headerOffset) {
+      wrap.scrollTop -= (wrapRect.top + headerOffset) - btnRect.top + 4;
+    } else if (btnRect.bottom > wrapRect.bottom) {
+      wrap.scrollTop += btnRect.bottom - wrapRect.bottom + 4;
+    }
+  }
+
+  function updateScoresheetActive() {
+    el.scoresheetWrap.querySelectorAll(".move-cell-btn").forEach((btn) => {
+      const ply = parseInt(btn.dataset.ply, 10);
+      btn.classList.toggle("active", ply === state.currentPly);
+    });
+    const activeBtn = el.scoresheetWrap.querySelector(".move-cell-btn.active");
+    scrollMoveWithinContainer(el.scoresheetWrap, activeBtn);
+  }
+
   function renderScoresheet() {
     if (!state.moves.length) {
       el.scoresheetWrap.innerHTML = `<p class="empty-state">Scan a scoresheet or pick a sample to see validated moves here.</p>`;
@@ -295,6 +316,7 @@
       </td>`;
     };
 
+    const prevScrollTop = el.scoresheetWrap.scrollTop;
     el.scoresheetWrap.innerHTML = `
       <table class="scoresheet-table">
         <thead><tr><th>#</th><th>White</th><th>Black</th></tr></thead>
@@ -303,6 +325,7 @@
         </tbody>
       </table>
     `;
+    el.scoresheetWrap.scrollTop = prevScrollTop;
 
     el.scoresheetWrap.querySelectorAll(".move-cell-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -312,7 +335,7 @@
     });
 
     const activeBtn = el.scoresheetWrap.querySelector(".move-cell-btn.active");
-    if (activeBtn) activeBtn.scrollIntoView({ block: "nearest" });
+    scrollMoveWithinContainer(el.scoresheetWrap, activeBtn);
   }
 
   function renderInspector() {
@@ -371,10 +394,14 @@
     }
   }
 
-  function goToPly(ply) {
+  function goToPly(ply, rebuildTable = false) {
     state.currentPly = Math.max(0, Math.min(ply, state.moves.length));
     renderBoard();
-    renderScoresheet();
+    if (rebuildTable || !el.scoresheetWrap.querySelector(".scoresheet-table")) {
+      renderScoresheet();
+    } else {
+      updateScoresheetActive();
+    }
     renderInspector();
   }
 
@@ -422,7 +449,7 @@
 
     const targetPly = preservePly ? Math.min(state.currentPly, state.moves.length) : state.moves.length;
     renderSummary(data.summary);
-    goToPly(targetPly);
+    goToPly(targetPly, true);
     updateExportControls();
 
     logDebug("Autocorrect & Validation", {
