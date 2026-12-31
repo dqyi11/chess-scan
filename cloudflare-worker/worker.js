@@ -1,0 +1,164 @@
+/**
+ * Cloudflare Worker proxy for Handwritten Chess Scoresheet OCR.
+ *
+ * Keeps GEMINI_API_KEY safely on Cloudflare's servers so your iPad / GitHub Pages
+ * app never stores or exposes an API key.
+ *
+ * Secrets / Environment Variables (set in Cloudflare Dashboard or `wrangler secret put`):
+ * - GEMINI_API_KEY (required): Your Google AI Studio Gemini API key.
+ * - APP_PIN        (optional): Shared family passcode checked against X-App-Pin header.
+ * - ALLOWED_ORIGINS (optional): Comma-separated origins, e.g. "https://info.dqyi.org,https://dqyi11.github.io"
+ */
+
+const SCORESHEET_PROMPT = `You are reading a photo of a handwritten chess scoresheet.
+Carefully transcribe every move in order (White then Black for each move number).
+
+Rules:
+1. Scoresheets typically have move numbers 1, 2, 3... with a White column and a Black column (sometimes wrapped across multiple side-by-side columns). Read in strict move-number order.
+2. If a move is crossed out and rewritten, transcribe ONLY the final intended move.
+3. Preserve standard algebraic notation as best you can (e.g. e4, Nf3, Bb5, O-O, O-O-O, exd5, Qxf7#, e8=Q). If a character is ambiguous, give your best reading (our chess rules engine will auto-correct small handwriting ambiguities).
+4. Also extract header fields if visible (White player, Black player, Event/Tournament, Date, Result like 1-0, 0-1, 1/2-1/2).
+
+Return ONLY valid JSON with this exact schema (no markdown fences):
+{
+  "moves_text": "1. e4 e5 2. Nf3 Nc6 ...",
+  "white": "Player name or empty string",
+  "black": "Player name or empty string",
+  "event": "Event name or empty string",
+  "date": "YYYY.MM.DD or empty string",
+  "result": "1-0, 0-1, 1/2-1/2, or *",
+  "notes": "Brief note if any part of the sheet was illegible or cut off"
+}`;
+
+const ALLOWED_MODELS = new Set(["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]);
+
+function corsHeaders(request, env) {
+  const origin = request.headers.get("Origin") || "*";
+  const configured = (env.ALLOWED_ORIGINS || "").trim();
+  let allowOrigin = "*";
+
+  if (configured) {
+    const allowed = configured.split(",").map((s) => s.trim()).filter(Boolean);
+    allowOrigin = allowed.includes(origin) ? origin : allowed[0];
+  } else if (origin !== "*") {
+    allowOrigin = origin;
+  }
+
+  return {
+    "Access-Control-Allow-Origin": allowOrigin,
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, X-App-Pin",
+    "Access-Control-Max-Age": "86400",
+    "Vary": "Origin",
+  };
+}
+
+function jsonResponse(data, status, headers) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json",
+      ...headers,
+    },
+  });
+}
+
+export default {
+  async fetch(request, env) {
+    const cors = corsHeaders(request, env);
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: cors });
+    }
+
+    if (request.method !== "POST") {
+      return jsonResponse({ error: "Method not allowed. Use POST." }, 405, cors);
+    }
+
+    if (!env.GEMINI_API_KEY) {
+      return jsonResponse({ error: "Server missing GEMINI_API_KEY secret." }, 500, cors);
+    }
+
+    if (env.APP_PIN) {
+      const providedPin = request.headers.get("X-App-Pin") || "";
+      if (providedPin !== env.APP_PIN) {
+        return jsonResponse({ error: "Invalid or missing family passcode (X-App-Pin)." }, 401, cors);
+      }
+    }
+
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse({ error: "Invalid JSON request body." }, 400, cors);
+    }
+
+    const imageBase64 = String(body.imageBase64 || "").trim();
+    const mimeType = String(body.mimeType || "image/jpeg").trim();
+    const requestedModel = String(body.model || "gemini-2.5-flash").trim();
+    const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : "gemini-2.5-flash";
+
+    if (!imageBase64) {
+      return jsonResponse({ error: "Missing imageBase64." }, 400, cors);
+    }
+    if (imageBase64.length > 10_000_000) {
+      return jsonResponse({ error: "Image payload too large." }, 413, cors);
+    }
+
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`;
+    const t0 = Date.now();
+
+    const upstream = await fetch(geminiUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { inline_data: { mime_type: mimeType, data: imageBase64 } },
+              { text: SCORESHEET_PROMPT },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: "application/json",
+        },
+      }),
+    });
+
+    const elapsedMs = Date.now() - t0;
+    const rawRespText = await upstream.text();
+
+    if (!upstream.ok) {
+      return jsonResponse(
+        {
+          error: `Gemini upstream error (${upstream.status})`,
+          upstreamStatus: upstream.status,
+          elapsedMs,
+          detail: rawRespText,
+        },
+        upstream.status,
+        cors
+      );
+    }
+
+    let rawModelText = "";
+    try {
+      const parsedUpstream = JSON.parse(rawRespText);
+      rawModelText = parsedUpstream?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    } catch {
+      return jsonResponse({ error: "Failed to parse Gemini JSON response.", rawRespText }, 502, cors);
+    }
+
+    return jsonResponse(
+      {
+        model,
+        elapsedMs,
+        rawModelText,
+      },
+      200,
+      cors
+    );
+  },
+};

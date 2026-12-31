@@ -236,12 +236,24 @@
       <label>
         Vision OCR Provider
         <select id="settingProvider">
-          <option value="gemini">Google Gemini (Recommended)</option>
-          <option value="openai">OpenAI Vision</option>
+          <option value="proxy">Cloudflare Worker Proxy (Best for shared iPad)</option>
+          <option value="gemini">Google Gemini Direct (Key in browser)</option>
+          <option value="openai">OpenAI Vision Direct (Key in browser)</option>
         </select>
       </label>
 
-      <label>
+      <div id="proxySettingsGroup" class="hidden">
+        <label>
+          Cloudflare Worker Proxy URL
+          <input id="settingProxyUrl" type="text" placeholder="https://chess-scoresheet-proxy.yourname.workers.dev" />
+        </label>
+        <label style="margin-top: 10px;">
+          Family Passcode (optional X-App-Pin)
+          <input id="settingProxyPin" type="password" placeholder="Optional passcode set on Worker" />
+        </label>
+      </div>
+
+      <label id="directKeyGroup">
         Vision API Key
         <input id="settingApiKey" type="password" placeholder="Paste Gemini or OpenAI API key" />
       </label>

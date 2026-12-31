@@ -198,14 +198,64 @@ Return ONLY valid JSON with this exact schema (no markdown fences):
     };
   }
 
+  async function scanWithProxy(prepared, proxyUrl, appPin, model) {
+    const cleanUrl = (proxyUrl || "").trim();
+    if (!cleanUrl) {
+      throw new Error("Please enter your Cloudflare Worker Proxy URL in Settings (gear icon).");
+    }
+    const chosenModel = (model || "gemini-2.5-flash").trim();
+    const headers = { "Content-Type": "application/json" };
+    if (appPin && appPin.trim()) {
+      headers["X-App-Pin"] = appPin.trim();
+    }
+
+    const t0 = performance.now();
+    const resp = await fetch(cleanUrl, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        imageBase64: prepared.base64,
+        mimeType: prepared.mimeType,
+        model: chosenModel,
+      }),
+    });
+
+    const elapsedMs = Math.round(performance.now() - t0);
+    const respText = await resp.text();
+    if (!resp.ok) {
+      throw new Error(`Proxy ${resp.status} (${elapsedMs}ms): ${respText}`);
+    }
+
+    const json = JSON.parse(respText);
+    const rawContent = json.rawModelText || "";
+    const parsed = extractJsonPayload(rawContent);
+    return {
+      ocr: parsed,
+      debug: {
+        provider: "proxy",
+        proxyUrl: cleanUrl,
+        model: json.model || chosenModel,
+        status: resp.status,
+        elapsedMs,
+        upstreamElapsedMs: json.elapsedMs,
+        imageStats: prepared.stats,
+        rawModelText: rawContent,
+      },
+    };
+  }
+
   async function scanScoresheetClient(prepared, settings = {}) {
     const provider = (settings.provider || "gemini").toLowerCase();
     const apiKey = (settings.apiKey || "").trim();
     const model = (settings.model || "").trim();
 
+    if (provider === "proxy") {
+      return scanWithProxy(prepared, settings.proxyUrl, settings.proxyPin, model);
+    }
+
     if (!apiKey) {
       throw new Error(
-        `No ${provider === "openai" ? "OpenAI" : "Gemini"} API key set. Tap Settings (gear icon) on your iPad to save your key locally, or try a Sample Scoresheet.`
+        `No ${provider === "openai" ? "OpenAI" : "Gemini"} API key set. Tap Settings (gear icon) on your iPad to save your key or Cloudflare Worker URL, or try a Sample Scoresheet.`
       );
     }
 

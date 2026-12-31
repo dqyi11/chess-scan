@@ -76,6 +76,8 @@
     settings: {
       provider: localStorage.getItem("css_provider") || "gemini",
       apiKey: localStorage.getItem("css_api_key") || "",
+      proxyUrl: localStorage.getItem("css_proxy_url") || "",
+      proxyPin: localStorage.getItem("css_proxy_pin") || "",
       model: localStorage.getItem("css_model") || "",
       lichessToken: localStorage.getItem("css_lichess_token") || "",
       studyId: localStorage.getItem("css_study_id") || "",
@@ -137,6 +139,10 @@
     settingsBtn: document.getElementById("settingsBtn"),
     settingsModal: document.getElementById("settingsModal"),
     settingProvider: document.getElementById("settingProvider"),
+    proxySettingsGroup: document.getElementById("proxySettingsGroup"),
+    directKeyGroup: document.getElementById("directKeyGroup"),
+    settingProxyUrl: document.getElementById("settingProxyUrl"),
+    settingProxyPin: document.getElementById("settingProxyPin"),
     settingApiKey: document.getElementById("settingApiKey"),
     settingModel: document.getElementById("settingModel"),
     settingLichessToken: document.getElementById("settingLichessToken"),
@@ -664,24 +670,39 @@
     setTimeout(() => (el.copyDebugBtn.textContent = "Copy Log"), 1500);
   });
 
+  function syncSettingsVisibility() {
+    const isProxy = el.settingProvider.value === "proxy";
+    el.proxySettingsGroup.classList.toggle("hidden", !isProxy);
+    el.directKeyGroup.classList.toggle("hidden", isProxy);
+  }
+
+  el.settingProvider.addEventListener("change", syncSettingsVisibility);
+
   // Settings modal
   el.settingsBtn.addEventListener("click", () => {
     el.settingProvider.value = state.settings.provider;
+    el.settingProxyUrl.value = state.settings.proxyUrl;
+    el.settingProxyPin.value = state.settings.proxyPin;
     el.settingApiKey.value = state.settings.apiKey;
     el.settingModel.value = state.settings.model;
     el.settingLichessToken.value = state.settings.lichessToken;
     el.settingStudyId.value = state.settings.studyId;
+    syncSettingsVisibility();
     el.settingsModal.showModal();
   });
 
   el.saveSettingsBtn.addEventListener("click", () => {
     state.settings.provider = el.settingProvider.value;
+    state.settings.proxyUrl = el.settingProxyUrl.value.trim();
+    state.settings.proxyPin = el.settingProxyPin.value.trim();
     state.settings.apiKey = el.settingApiKey.value.trim();
     state.settings.model = el.settingModel.value.trim();
     state.settings.lichessToken = el.settingLichessToken.value.trim();
     state.settings.studyId = el.settingStudyId.value.trim();
 
     localStorage.setItem("css_provider", state.settings.provider);
+    localStorage.setItem("css_proxy_url", state.settings.proxyUrl);
+    localStorage.setItem("css_proxy_pin", state.settings.proxyPin);
     localStorage.setItem("css_api_key", state.settings.apiKey);
     localStorage.setItem("css_model", state.settings.model);
     localStorage.setItem("css_lichess_token", state.settings.lichessToken);
@@ -691,6 +712,8 @@
     el.settingsModal.close();
     logDebug("Settings Saved", {
       provider: state.settings.provider,
+      hasProxyUrl: Boolean(state.settings.proxyUrl),
+      hasProxyPin: Boolean(state.settings.proxyPin),
       hasApiKey: Boolean(state.settings.apiKey),
       model: state.settings.model || "(default)",
       hasLichessToken: Boolean(state.settings.lichessToken),
