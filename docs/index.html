@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#2f6f4e" />
   <title>Scoresheet to Lichess — Handwritten Chess Scanner</title>
   <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="stylesheet" href="./styles.css?v=20261231d" />
+  <link rel="stylesheet" href="./styles.css?v=20261231e" />
 </head>
 <body>
   <header class="topbar">
@@ -54,7 +54,20 @@
         </div>
 
         <div id="previewBox" class="preview-box hidden">
-          <img id="imagePreview" alt="Uploaded chess scoresheet preview" />
+          <div class="preview-stage">
+            <img id="imagePreview" alt="Uploaded chess scoresheet preview" />
+            <div id="scanOverlay" class="scan-overlay hidden" aria-live="polite">
+              <div class="scan-laser"></div>
+              <div class="scan-card">
+                <div class="spinner" aria-hidden="true"></div>
+                <div class="scan-status-text">
+                  <strong id="scanStageTitle">Reading handwritten moves...</strong>
+                  <span id="scanElapsedText">0.0s</span>
+                </div>
+                <button id="cancelScanBtn" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+              </div>
+            </div>
+          </div>
           <div class="preview-actions">
             <button id="scanImageBtn" class="btn btn-primary" type="button">
               Scan Handwriting &amp; Auto-Fix
@@ -273,10 +286,10 @@
     </form>
   </dialog>
 
-  <script src="./chess_engine.js?v=20261231d"></script>
-  <script src="./autocorrect.js?v=20261231d"></script>
-  <script src="./ocr_client.js?v=20261231d"></script>
-  <script src="./lichess_client.js?v=20261231d"></script>
-  <script src="./app.js?v=20261231d"></script>
+  <script src="./chess_engine.js?v=20261231e"></script>
+  <script src="./autocorrect.js?v=20261231e"></script>
+  <script src="./ocr_client.js?v=20261231e"></script>
+  <script src="./lichess_client.js?v=20261231e"></script>
+  <script src="./app.js?v=20261231e"></script>
 </body>
 </html>

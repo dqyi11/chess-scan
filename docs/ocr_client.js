@@ -104,17 +104,20 @@
     throw new Error(`HTTP ${resp.status}: ${text}`);
   }
 
-  async function scanScoresheetClient(prepared, settings = {}) {
+  async function scanScoresheetClient(prepared, settings = {}, options = {}) {
     const chosenModel = (settings.model || "gemini-3.8-flash").trim();
     const headers = { "Content-Type": "application/json" };
     if (settings.proxyPin && settings.proxyPin.trim()) {
       headers["X-App-Pin"] = settings.proxyPin.trim();
     }
 
+    const onStage = typeof options.onStage === "function" ? options.onStage : () => {};
     const t0 = performance.now();
+
     let resp = await fetch(WORKER_URL, {
       method: "POST",
       headers,
+      signal: options.signal,
       body: JSON.stringify({
         imageBase64: prepared.base64,
         mimeType: prepared.mimeType,
@@ -124,10 +127,12 @@
 
     // Brief client-side retry if Worker/Gemini hits a transient 503
     if (resp.status === 503) {
+      onStage("Model busy — retrying with backup Gemini model...");
       await new Promise((r) => setTimeout(r, 900));
       resp = await fetch(WORKER_URL, {
         method: "POST",
         headers,
+        signal: options.signal,
         body: JSON.stringify({
           imageBase64: prepared.base64,
           mimeType: prepared.mimeType,

@@ -89,6 +89,10 @@
     dropzone: document.getElementById("dropzone"),
     previewBox: document.getElementById("previewBox"),
     imagePreview: document.getElementById("imagePreview"),
+    scanOverlay: document.getElementById("scanOverlay"),
+    scanStageTitle: document.getElementById("scanStageTitle"),
+    scanElapsedText: document.getElementById("scanElapsedText"),
+    cancelScanBtn: document.getElementById("cancelScanBtn"),
     scanImageBtn: document.getElementById("scanImageBtn"),
     rotateImageBtn: document.getElementById("rotateImageBtn"),
     clearImageBtn: document.getElementById("clearImageBtn"),
@@ -488,18 +492,53 @@
     }
   }
 
+  let activeScanController = null;
+
   async function scanSelectedImage() {
     if (!state.preparedImage) {
       showStatus("Please take or choose a photo of a scoresheet first.", "error");
       return;
     }
+    if (activeScanController) return;
+
+    activeScanController = new AbortController();
     el.scanImageBtn.disabled = true;
-    el.scanImageBtn.textContent = "Scanning handwriting...";
-    showStatus("Sending image to Vision OCR and validating moves...", "info");
+    el.rotateImageBtn.disabled = true;
+    el.clearImageBtn.disabled = true;
+    el.scanImageBtn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span> Scanning...`;
+    el.scanOverlay.classList.remove("hidden");
+
+    let customStage = null;
+    const t0 = performance.now();
+    const updateOverlay = () => {
+      const sec = (performance.now() - t0) / 1000;
+      el.scanElapsedText.textContent = `${sec.toFixed(1)}s`;
+      if (customStage) {
+        el.scanStageTitle.textContent = customStage;
+      } else if (sec < 1.3) {
+        const chosen = state.settings.model || "gemini-3.8-flash";
+        el.scanStageTitle.textContent = `Sending photo to ${chosen}...`;
+      } else if (sec < 4.5) {
+        el.scanStageTitle.textContent = "Gemini Vision is reading moves...";
+      } else {
+        el.scanStageTitle.textContent = "Double-checking tricky columns...";
+      }
+    };
+    updateOverlay();
+    const timerId = setInterval(updateOverlay, 100);
 
     try {
-      const { ocr, debug } = await scanScoresheetClient(state.preparedImage, state.settings);
+      const { ocr, debug } = await scanScoresheetClient(state.preparedImage, state.settings, {
+        signal: activeScanController.signal,
+        onStage: (msg) => {
+          customStage = msg;
+          updateOverlay();
+        },
+      });
       logDebug("Vision OCR Response", debug);
+
+      customStage = "Validating chess rules & auto-correcting...";
+      updateOverlay();
 
       if (ocr.white) el.metaWhite.value = ocr.white;
       if (ocr.black) el.metaBlack.value = ocr.black;
@@ -511,20 +550,48 @@
       if (ocr.notes) {
         logDebug("OCR Notes", ocr.notes);
       }
+
+      const totalSec = ((performance.now() - t0) / 1000).toFixed(1);
+      const count = state.moves.length;
+      if (count > 0) {
+        const prefix = `Scanned in ${totalSec}s (${debug.model})`;
+        const curText = el.statusBanner.textContent;
+        const isSuccess = el.statusBanner.classList.contains("success");
+        showStatus(
+          `${prefix} — ${curText}`,
+          isSuccess ? "success" : "info",
+          window.innerWidth < 1180 ? "View Board" : null,
+          () => document.querySelector(".board-panel")?.scrollIntoView({ behavior: "smooth", block: "start" })
+        );
+      }
     } catch (err) {
-      logDebug("Vision OCR Error", err.message, true);
-      const needsPin = err.status === 401 || /X-App-Pin|passcode/i.test(err.message);
-      showStatus(
-        needsPin ? "Invalid or missing Family PIN. Tap Open Settings to enter it." : err.message,
-        "error",
-        needsPin ? "Open Settings" : null,
-        needsPin ? () => el.settingsBtn.click() : null
-      );
+      if (err.name === "AbortError") {
+        logDebug("Vision OCR Cancelled", "User cancelled scan.");
+        showStatus("Scan cancelled.", "info");
+      } else {
+        logDebug("Vision OCR Error", err.message, true);
+        const needsPin = err.status === 401 || /X-App-Pin|passcode/i.test(err.message);
+        showStatus(
+          needsPin ? "Invalid or missing Family PIN. Tap Open Settings to enter it." : err.message,
+          "error",
+          needsPin ? "Open Settings" : null,
+          needsPin ? openSettingsModal : null
+        );
+      }
     } finally {
+      clearInterval(timerId);
+      activeScanController = null;
+      el.scanOverlay.classList.add("hidden");
       el.scanImageBtn.disabled = false;
+      el.rotateImageBtn.disabled = false;
+      el.clearImageBtn.disabled = false;
       el.scanImageBtn.textContent = "Scan Handwriting & Auto-Fix";
     }
   }
+
+  el.cancelScanBtn.addEventListener("click", () => {
+    if (activeScanController) activeScanController.abort();
+  });
 
   async function importToLichess(useStudy = false) {
     if (!state.pgn) return;
