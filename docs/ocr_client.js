@@ -1,25 +1,7 @@
 (function (global) {
   "use strict";
 
-  const SCORESHEET_PROMPT = `You are reading a photo of a handwritten chess scoresheet.
-Carefully transcribe every move in order (White then Black for each move number).
-
-Rules:
-1. Scoresheets typically have move numbers 1, 2, 3... with a White column and a Black column (sometimes wrapped across multiple side-by-side columns). Read in strict move-number order.
-2. If a move is crossed out and rewritten, transcribe ONLY the final intended move.
-3. Preserve standard algebraic notation as best you can (e.g. e4, Nf3, Bb5, O-O, O-O-O, exd5, Qxf7#, e8=Q). If a character is ambiguous, give your best reading (our chess rules engine will auto-correct small handwriting ambiguities).
-4. Also extract header fields if visible (White player, Black player, Event/Tournament, Date, Result like 1-0, 0-1, 1/2-1/2).
-
-Return ONLY valid JSON with this exact schema (no markdown fences):
-{
-  "moves_text": "1. e4 e5 2. Nf3 Nc6 ...",
-  "white": "Player name or empty string",
-  "black": "Player name or empty string",
-  "event": "Event name or empty string",
-  "date": "YYYY.MM.DD or empty string",
-  "result": "1-0, 0-1, 1/2-1/2, or *",
-  "notes": "Brief note if any part of the sheet was illegible or cut off"
-}`;
+  const WORKER_URL = "https://chess-scoresheet-proxy.dqyi11.workers.dev";
 
   function extractJsonPayload(text) {
     let cleaned = String(text || "").trim();
@@ -104,116 +86,33 @@ Return ONLY valid JSON with this exact schema (no markdown fences):
     });
   }
 
-  async function scanWithGemini(prepared, apiKey, model) {
-    const chosenModel = (model || "gemini-3.8-flash").trim();
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chosenModel)}:generateContent`;
-    const t0 = performance.now();
-
-    const resp = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { inline_data: { mime_type: prepared.mimeType, data: prepared.base64 } },
-              { text: SCORESHEET_PROMPT },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: "application/json",
-        },
-      }),
-    });
-
-    const elapsedMs = Math.round(performance.now() - t0);
-    const respText = await resp.text();
-    if (!resp.ok) {
-      throw new Error(`Gemini API ${resp.status} (${elapsedMs}ms): ${respText}`);
-    }
-
-    const json = JSON.parse(respText);
-    const rawContent = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    const parsed = extractJsonPayload(rawContent);
-    return {
-      ocr: parsed,
-      debug: {
-        provider: "gemini",
-        model: chosenModel,
-        status: resp.status,
-        elapsedMs,
-        imageStats: prepared.stats,
-        rawModelText: rawContent,
-      },
-    };
-  }
-
-  async function scanWithOpenAI(prepared, apiKey, model) {
-    const chosenModel = (model || "gpt-4o-mini").trim();
-    const t0 = performance.now();
-
-    const resp = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: chosenModel,
-        temperature: 0.1,
-        response_format: { type: "json_object" },
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "text", text: SCORESHEET_PROMPT },
-              { type: "image_url", image_url: { url: prepared.dataUrl } },
-            ],
-          },
-        ],
-      }),
-    });
-
-    const elapsedMs = Math.round(performance.now() - t0);
-    const respText = await resp.text();
-    if (!resp.ok) {
-      throw new Error(`OpenAI API ${resp.status} (${elapsedMs}ms): ${respText}`);
-    }
-
-    const json = JSON.parse(respText);
-    const rawContent = json?.choices?.[0]?.message?.content || "";
-    const parsed = extractJsonPayload(rawContent);
-    return {
-      ocr: parsed,
-      debug: {
-        provider: "openai",
-        model: chosenModel,
-        status: resp.status,
-        elapsedMs,
-        imageStats: prepared.stats,
-        rawModelText: rawContent,
-      },
-    };
-  }
-
-  async function scanWithProxy(prepared, proxyUrl, appPin, model) {
-    const cleanUrl = (proxyUrl || "").trim();
-    if (!cleanUrl) {
-      throw new Error("Please enter your Cloudflare Worker Proxy URL in Settings (gear icon).");
-    }
-    const chosenModel = (model || "gemini-3.8-flash").trim();
+  async function testWorkerConnection(settings = {}) {
+    const model = (settings.model || "gemini-3.8-flash").trim();
     const headers = { "Content-Type": "application/json" };
-    if (appPin && appPin.trim()) {
-      headers["X-App-Pin"] = appPin.trim();
+    if (settings.proxyPin && settings.proxyPin.trim()) {
+      headers["X-App-Pin"] = settings.proxyPin.trim();
+    }
+    const resp = await fetch(WORKER_URL, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ ping: true, model }),
+    });
+    const text = await resp.text();
+    if (resp.ok || (resp.status === 400 && text.includes("Missing imageBase64"))) {
+      return { ok: true, status: resp.status, detail: text };
+    }
+    throw new Error(`HTTP ${resp.status}: ${text}`);
+  }
+
+  async function scanScoresheetClient(prepared, settings = {}) {
+    const chosenModel = (settings.model || "gemini-3.8-flash").trim();
+    const headers = { "Content-Type": "application/json" };
+    if (settings.proxyPin && settings.proxyPin.trim()) {
+      headers["X-App-Pin"] = settings.proxyPin.trim();
     }
 
     const t0 = performance.now();
-    const resp = await fetch(cleanUrl, {
+    const resp = await fetch(WORKER_URL, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -226,7 +125,9 @@ Return ONLY valid JSON with this exact schema (no markdown fences):
     const elapsedMs = Math.round(performance.now() - t0);
     const respText = await resp.text();
     if (!resp.ok) {
-      throw new Error(`Proxy ${resp.status} (${elapsedMs}ms): ${respText}`);
+      const err = new Error(`Worker ${resp.status} (${elapsedMs}ms): ${respText}`);
+      err.status = resp.status;
+      throw err;
     }
 
     const json = JSON.parse(respText);
@@ -235,8 +136,7 @@ Return ONLY valid JSON with this exact schema (no markdown fences):
     return {
       ocr: parsed,
       debug: {
-        provider: "proxy",
-        proxyUrl: cleanUrl,
+        workerUrl: WORKER_URL,
         model: json.model || chosenModel,
         status: resp.status,
         elapsedMs,
@@ -247,29 +147,11 @@ Return ONLY valid JSON with this exact schema (no markdown fences):
     };
   }
 
-  async function scanScoresheetClient(prepared, settings = {}) {
-    const provider = (settings.provider || "gemini").toLowerCase();
-    const apiKey = (settings.apiKey || "").trim();
-    const model = (settings.model || "").trim();
-
-    if (provider === "proxy") {
-      return scanWithProxy(prepared, settings.proxyUrl, settings.proxyPin, model);
-    }
-
-    if (!apiKey) {
-      throw new Error(
-        `No ${provider === "openai" ? "OpenAI" : "Gemini"} API key set. Tap Settings (gear icon) on your iPad to save your key or Cloudflare Worker URL, or try a Sample Scoresheet.`
-      );
-    }
-
-    if (provider === "gemini") return scanWithGemini(prepared, apiKey, model);
-    if (provider === "openai") return scanWithOpenAI(prepared, apiKey, model);
-    throw new Error(`Unsupported provider: ${provider}`);
-  }
-
   global.OcrClient = {
+    WORKER_URL,
     prepareImageDataUrl,
     scanScoresheetClient,
+    testWorkerConnection,
     extractJsonPayload,
   };
 })(typeof window !== "undefined" ? window : globalThis);

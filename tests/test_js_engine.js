@@ -17,8 +17,10 @@ load("./docs/lichess_client.js");
 
 const { Board } = globalThis.ChessEngine;
 const { autocorrectMoves, canonicalizeSanShape } = globalThis.ChessAutocorrect;
-const { extractJsonPayload } = globalThis.OcrClient;
+const { extractJsonPayload, WORKER_URL } = globalThis.OcrClient;
 const { buildAnalysisUrl } = globalThis.LichessClient;
+
+assertEqual(WORKER_URL, "https://chess-scoresheet-proxy.dqyi11.workers.dev", "Hardcoded family Worker URL");
 
 // 1. Starting moves count
 assertEqual(new Board().legalMoves().length, 20, "Starting position should have 20 legal moves");

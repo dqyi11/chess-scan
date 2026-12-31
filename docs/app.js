@@ -2,8 +2,8 @@
   "use strict";
 
   const { START_FEN } = window.ChessEngine;
-  const { autocorrectMoves, buildPgn } = window.ChessAutocorrect;
-  const { prepareImageDataUrl, scanScoresheetClient } = window.OcrClient;
+  const { autocorrectMoves } = window.ChessAutocorrect;
+  const { prepareImageDataUrl, scanScoresheetClient, testWorkerConnection } = window.OcrClient;
   const { buildAnalysisUrl, importGameToLichess, importPgnToStudy } = window.LichessClient;
 
   const SAMPLES = {
@@ -74,9 +74,6 @@
     playTimer: null,
     debugEntries: [],
     settings: {
-      provider: localStorage.getItem("css_provider") || "gemini",
-      apiKey: localStorage.getItem("css_api_key") || "",
-      proxyUrl: localStorage.getItem("css_proxy_url") || "",
       proxyPin: localStorage.getItem("css_proxy_pin") || "",
       model: localStorage.getItem("css_model") || "",
       lichessToken: localStorage.getItem("css_lichess_token") || "",
@@ -138,12 +135,7 @@
     closeDebugBtn: document.getElementById("closeDebugBtn"),
     settingsBtn: document.getElementById("settingsBtn"),
     settingsModal: document.getElementById("settingsModal"),
-    settingProvider: document.getElementById("settingProvider"),
-    proxySettingsGroup: document.getElementById("proxySettingsGroup"),
-    directKeyGroup: document.getElementById("directKeyGroup"),
-    settingProxyUrl: document.getElementById("settingProxyUrl"),
     settingProxyPin: document.getElementById("settingProxyPin"),
-    settingApiKey: document.getElementById("settingApiKey"),
     settingModel: document.getElementById("settingModel"),
     settingLichessToken: document.getElementById("settingLichessToken"),
     settingStudyId: document.getElementById("settingStudyId"),
@@ -521,12 +513,12 @@
       }
     } catch (err) {
       logDebug("Vision OCR Error", err.message, true);
-      const needsSettings = /No .*API key|Worker Proxy URL/i.test(err.message);
+      const needsPin = err.status === 401 || /X-App-Pin|passcode/i.test(err.message);
       showStatus(
-        err.message,
+        needsPin ? "Invalid or missing Family PIN. Tap Open Settings to enter it." : err.message,
         "error",
-        needsSettings ? "Open Settings" : null,
-        needsSettings ? () => el.settingsBtn.click() : null
+        needsPin ? "Open Settings" : null,
+        needsPin ? () => el.settingsBtn.click() : null
       );
     } finally {
       el.scanImageBtn.disabled = false;
@@ -690,34 +682,19 @@
     setTimeout(() => (el.copyDebugBtn.textContent = "Copy Log"), 1500);
   });
 
-  function syncSettingsVisibility() {
-    const isProxy = el.settingProvider.value === "proxy";
-    el.proxySettingsGroup.classList.toggle("hidden", !isProxy);
-    el.directKeyGroup.classList.toggle("hidden", isProxy);
-  }
-
-  el.settingProvider.addEventListener("change", syncSettingsVisibility);
-
   // Settings modal
   el.settingsBtn.addEventListener("click", () => {
-    el.settingProvider.value = state.settings.provider;
-    el.settingProxyUrl.value = state.settings.proxyUrl;
     el.settingProxyPin.value = state.settings.proxyPin;
-    el.settingApiKey.value = state.settings.apiKey;
     el.settingModel.value = state.settings.model;
     el.settingLichessToken.value = state.settings.lichessToken;
     el.settingStudyId.value = state.settings.studyId;
     el.settingsTestStatus.classList.add("hidden");
-    syncSettingsVisibility();
     el.settingsModal.showModal();
   });
 
   el.testSettingsBtn.addEventListener("click", async () => {
-    const provider = el.settingProvider.value;
-    const proxyUrl = el.settingProxyUrl.value.trim();
     const proxyPin = el.settingProxyPin.value.trim();
-    const apiKey = el.settingApiKey.value.trim();
-    const model = (el.settingModel.value.trim() || "gemini-3.8-flash");
+    const model = el.settingModel.value.trim() || "gemini-3.8-flash";
 
     const showTest = (msg, ok) => {
       el.settingsTestStatus.textContent = msg;
@@ -726,49 +703,20 @@
     };
 
     try {
-      if (provider === "proxy") {
-        if (!proxyUrl) return showTest("Enter your Cloudflare Worker URL first.", false);
-        const headers = { "Content-Type": "application/json" };
-        if (proxyPin) headers["X-App-Pin"] = proxyPin;
-        const resp = await fetch(proxyUrl, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ ping: true, model }),
-        });
-        const text = await resp.text();
-        if (resp.ok || (resp.status === 400 && text.includes("Missing imageBase64"))) {
-          return showTest("Connected to Cloudflare Worker! Passcode & CORS look good.", true);
-        }
-        return showTest(`Worker returned HTTP ${resp.status}: ${text}`, false);
-      }
-      if (!apiKey) return showTest("Paste your API key first.", false);
-      if (provider === "gemini") {
-        const resp = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}`,
-          { headers: { "x-goog-api-key": apiKey } }
-        );
-        if (resp.ok) return showTest(`Gemini key works for ${model}!`, true);
-        return showTest(`Gemini returned HTTP ${resp.status}: ${await resp.text()}`, false);
-      }
-      showTest("OpenAI key format saved (tested on scan).", true);
+      await testWorkerConnection({ proxyPin, model });
+      showTest("Connected to family Worker! PIN & CORS look good.", true);
     } catch (err) {
       showTest(`Connection failed: ${err.message}`, false);
     }
   });
 
   el.saveSettingsBtn.addEventListener("click", () => {
-    state.settings.provider = el.settingProvider.value;
-    state.settings.proxyUrl = el.settingProxyUrl.value.trim();
     state.settings.proxyPin = el.settingProxyPin.value.trim();
-    state.settings.apiKey = el.settingApiKey.value.trim();
     state.settings.model = el.settingModel.value.trim();
     state.settings.lichessToken = el.settingLichessToken.value.trim();
     state.settings.studyId = el.settingStudyId.value.trim();
 
-    localStorage.setItem("css_provider", state.settings.provider);
-    localStorage.setItem("css_proxy_url", state.settings.proxyUrl);
     localStorage.setItem("css_proxy_pin", state.settings.proxyPin);
-    localStorage.setItem("css_api_key", state.settings.apiKey);
     localStorage.setItem("css_model", state.settings.model);
     localStorage.setItem("css_lichess_token", state.settings.lichessToken);
     localStorage.setItem("css_study_id", state.settings.studyId);
@@ -776,11 +724,8 @@
     updateExportControls();
     el.settingsModal.close();
     logDebug("Settings Saved", {
-      provider: state.settings.provider,
-      hasProxyUrl: Boolean(state.settings.proxyUrl),
-      hasProxyPin: Boolean(state.settings.proxyPin),
-      hasApiKey: Boolean(state.settings.apiKey),
-      model: state.settings.model || "(default)",
+      hasFamilyPin: Boolean(state.settings.proxyPin),
+      model: state.settings.model || "gemini-3.8-flash",
       hasLichessToken: Boolean(state.settings.lichessToken),
       studyId: state.settings.studyId || "(none)",
     });
