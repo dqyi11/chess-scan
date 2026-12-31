@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Scoresheet to Lichess — Handwritten Chess Scanner</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true">&#9822;</span>
+      <div>
+        <h1>Scoresheet to Lichess</h1>
+        <p class="subtitle">Scan handwritten chess games, auto-fix notation, replay on Lichess</p>
+      </div>
+    </div>
+    <button id="settingsBtn" class="btn btn-ghost" type="button" aria-label="Open Settings">
+      &#9881; Settings
+    </button>
+  </header>
+
+  <main class="container">
+    <!-- Left Column: Input & Photo Preview -->
+    <section class="panel input-panel">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="scanTab" type="button" role="tab">1. Scan Photo</button>
+        <button class="tab" data-tab="textTab" type="button" role="tab">2. Paste / Edit Text</button>
+      </div>
+
+      <div id="scanTab" class="tab-content active">
+        <label class="upload-dropzone" for="imageInput">
+          <input id="imageInput" type="file" accept="image/*" capture="environment" />
+          <div class="upload-prompt">
+            <div class="upload-icon">&#128247;</div>
+            <strong>Take a photo or choose scoresheet image</strong>
+            <span>Works on phone camera or desktop JPG / PNG</span>
+          </div>
+        </label>
+
+        <div id="previewBox" class="preview-box hidden">
+          <img id="imagePreview" alt="Uploaded chess scoresheet preview" />
+          <div class="preview-actions">
+            <button id="scanImageBtn" class="btn btn-primary" type="button">
+              Scan Handwriting &amp; Auto-Fix
+            </button>
+            <button id="clearImageBtn" class="btn btn-ghost" type="button">Clear</button>
+          </div>
+        </div>
+
+        <div class="samples-bar">
+          <span class="muted">No photo handy? Try a sample:</span>
+          <div class="sample-pills">
+            <button class="pill-btn sample-btn" data-sample="messy" type="button">Messy OCR Typos</button>
+            <button class="pill-btn sample-btn" data-sample="lookahead" type="button">Lookahead Fix (e3 &rarr; c3)</button>
+            <button class="pill-btn sample-btn" data-sample="scholars" type="button">Quick Mate</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="textTab" class="tab-content">
+        <label class="field-label" for="rawMovesInput">Raw / Scanned Move Text</label>
+        <textarea
+          id="rawMovesInput"
+          rows="6"
+          placeholder="Example: 1. e4 c5 2. Wf3 Nc6 3. Bb5 g6 4. 0-0 Bg7 5. c3 nf6 6. d4 ed4 7. cxd4 e6"
+        ></textarea>
+        <div class="row-actions">
+          <button id="validateTextBtn" class="btn btn-primary" type="button">
+            Validate &amp; Auto-Correct Moves
+          </button>
+        </div>
+      </div>
+
+      <div id="statusBanner" class="status-banner hidden" role="status"></div>
+
+      <!-- Game Metadata -->
+      <details class="metadata-box">
+        <summary>Game Details (White, Black, Event, Result)</summary>
+        <div class="meta-grid">
+          <label>
+            White
+            <input id="metaWhite" type="text" placeholder="White player" value="White" />
+          </label>
+          <label>
+            Black
+            <input id="metaBlack" type="text" placeholder="Black player" value="Black" />
+          </label>
+          <label>
+            Event
+            <input id="metaEvent" type="text" placeholder="Tournament / Practice" value="Handwritten Game" />
+          </label>
+          <label>
+            Date
+            <input id="metaDate" type="text" placeholder="YYYY.MM.DD" value="????.??.??" />
+          </label>
+          <label>
+            Result
+            <select id="metaResult">
+              <option value="*">* (In progress / Unknown)</option>
+              <option value="1-0">1-0 (White wins)</option>
+              <option value="0-1">0-1 (Black wins)</option>
+              <option value="1/2-1/2">1/2-1/2 (Draw)</option>
+            </select>
+          </label>
+        </div>
+      </details>
+    </section>
+
+    <!-- Middle Column: Interactive Board -->
+    <section class="panel board-panel">
+      <div class="panel-header">
+        <h2>Replay Board</h2>
+        <div class="board-header-actions">
+          <span id="plyCounter" class="badge">Start</span>
+          <button id="flipBoardBtn" class="btn btn-ghost btn-sm" type="button">Flip</button>
+        </div>
+      </div>
+
+      <div id="chessboard" class="chessboard" aria-label="Interactive chessboard"></div>
+
+      <div class="board-controls">
+        <button id="firstMoveBtn" class="btn btn-ghost" type="button" title="Start">|&lt;</button>
+        <button id="prevMoveBtn" class="btn btn-ghost" type="button" title="Previous">&lt;</button>
+        <button id="playPauseBtn" class="btn btn-secondary" type="button" title="Play/Pause">Play</button>
+        <button id="nextMoveBtn" class="btn btn-ghost" type="button" title="Next">&gt;</button>
+        <button id="lastMoveBtn" class="btn btn-ghost" type="button" title="End">&gt;|</button>
+      </div>
+
+      <!-- Move Inspector / One-Tap Fix -->
+      <div id="moveInspector" class="move-inspector hidden">
+        <div class="inspector-top">
+          <strong id="inspectorTitle">Move details</strong>
+          <span id="inspectorBadge" class="status-pill"></span>
+        </div>
+        <p id="inspectorSub" class="muted"></p>
+        <div class="inspector-suggestions">
+          <span class="field-label">Tap a legal move to replace:</span>
+          <div id="suggestionPills" class="suggestion-pills"></div>
+        </div>
+        <div class="inspector-custom">
+          <input id="customMoveInput" type="text" placeholder="Or type move (e.g. Nf3)" />
+          <button id="applyCustomMoveBtn" class="btn btn-secondary btn-sm" type="button">Apply</button>
+          <button id="deleteMoveBtn" class="btn btn-danger btn-sm" type="button">Delete Move</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Column: Scoresheet & Lichess Export -->
+    <section class="panel moves-panel">
+      <div class="panel-header">
+        <h2>Validated Scoresheet</h2>
+        <div id="summaryPills" class="summary-pills"></div>
+      </div>
+
+      <div id="scoresheetWrap" class="scoresheet-wrap">
+        <p class="empty-state">Scan a scoresheet or pick a sample to see validated moves here.</p>
+      </div>
+
+      <div class="export-card">
+        <h3>Load into Lichess</h3>
+        <div class="export-buttons">
+          <button id="importLichessBtn" class="btn btn-primary" type="button" disabled>
+            Import &amp; Open in Lichess
+          </button>
+          <button id="importStudyBtn" class="btn btn-secondary hidden" type="button" disabled>
+            Save to Lichess Study
+          </button>
+          <a id="directAnalysisLink" class="btn btn-ghost disabled" href="#" target="_blank" rel="noopener noreferrer">
+            Quick Analysis URL
+          </a>
+        </div>
+
+        <div id="lichessResult" class="lichess-result hidden"></div>
+
+        <details class="pgn-details">
+          <summary>View / Copy PGN</summary>
+          <textarea id="pgnOutput" rows="5" readonly></textarea>
+          <div class="row-actions">
+            <button id="copyPgnBtn" class="btn btn-ghost btn-sm" type="button">Copy PGN</button>
+            <button id="downloadPgnBtn" class="btn btn-ghost btn-sm" type="button">Download .pgn</button>
+          </div>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <!-- Settings Modal -->
+  <dialog id="settingsModal" class="modal">
+    <form method="dialog" class="modal-card">
+      <div class="modal-header">
+        <h2>Scanner &amp; Lichess Settings</h2>
+        <button id="closeSettingsBtn" class="btn btn-ghost btn-sm" type="submit">Close</button>
+      </div>
+      <p class="muted">
+        Keys entered here stay in your browser's local storage and are only sent when you scan or save to a Study.
+        Importing single games to Lichess works even without a Lichess token.
+      </p>
+
+      <label>
+        Vision OCR Provider
+        <select id="settingProvider">
+          <option value="gemini">Google Gemini (Recommended)</option>
+          <option value="openai">OpenAI Vision</option>
+        </select>
+      </label>
+
+      <label>
+        Vision API Key <span id="envKeyHint" class="hint"></span>
+        <input id="settingApiKey" type="password" placeholder="Paste Gemini or OpenAI API key (optional if set in env)" />
+      </label>
+
+      <label>
+        Vision Model (optional)
+        <input id="settingModel" type="text" placeholder="gemini-2.5-flash (default) or gpt-4o-mini" />
+      </label>
+
+      <hr />
+
+      <label>
+        Lichess Personal Access Token (optional, needed for Studies)
+        <input id="settingLichessToken" type="password" placeholder="lip_..." />
+      </label>
+
+      <label>
+        Default Lichess Study ID (optional)
+        <input id="settingStudyId" type="text" placeholder="8-char ID from lichess.org/study/AbCdEfGh" />
+      </label>
+
+      <div class="modal-footer">
+        <button id="saveSettingsBtn" class="btn btn-primary" type="button">Save Settings</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

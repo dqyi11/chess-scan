@@ -1,0 +1,9 @@
+{
+  "name": "Scoresheet to Lichess",
+  "short_name": "Chess Scan",
+  "description": "Scan handwritten chess scoresheets, auto-fix moves, and replay on Lichess.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f6f4ef",
+  "theme_color": "#2f6f4e"
+}
