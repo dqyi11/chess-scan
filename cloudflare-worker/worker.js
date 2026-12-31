@@ -102,10 +102,15 @@ export default {
       return jsonResponse({ error: "Invalid JSON request body." }, 400, cors);
     }
 
-    const imageBase64 = String(body.imageBase64 || "").trim();
-    const mimeType = String(body.mimeType || "image/jpeg").trim();
     const requestedModel = String(body.model || "gemini-3.8-flash").trim();
     const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : "gemini-3.8-flash";
+
+    if (body.ping) {
+      return jsonResponse({ ok: true, model, pinProtected: Boolean(env.APP_PIN) }, 200, cors);
+    }
+
+    const imageBase64 = String(body.imageBase64 || "").trim();
+    const mimeType = String(body.mimeType || "image/jpeg").trim();
 
     if (!imageBase64) {
       return jsonResponse({ error: "Missing imageBase64." }, 400, cors);

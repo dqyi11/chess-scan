@@ -147,6 +147,8 @@
     settingModel: document.getElementById("settingModel"),
     settingLichessToken: document.getElementById("settingLichessToken"),
     settingStudyId: document.getElementById("settingStudyId"),
+    settingsTestStatus: document.getElementById("settingsTestStatus"),
+    testSettingsBtn: document.getElementById("testSettingsBtn"),
     saveSettingsBtn: document.getElementById("saveSettingsBtn"),
   };
 
@@ -179,8 +181,20 @@
       .join("");
   }
 
-  function showStatus(msg, type = "info") {
-    el.statusBanner.textContent = msg;
+  function showStatus(msg, type = "info", actionLabel = null, onAction = null) {
+    el.statusBanner.innerHTML = "";
+    const span = document.createElement("span");
+    span.textContent = msg;
+    el.statusBanner.appendChild(span);
+    if (actionLabel && onAction) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-ghost btn-sm";
+      btn.style.marginLeft = "10px";
+      btn.textContent = actionLabel;
+      btn.addEventListener("click", onAction);
+      el.statusBanner.appendChild(btn);
+    }
     el.statusBanner.className = `status-banner ${type === "error" ? "error" : type === "success" ? "success" : ""}`;
     el.statusBanner.classList.remove("hidden");
   }
@@ -507,7 +521,13 @@
       }
     } catch (err) {
       logDebug("Vision OCR Error", err.message, true);
-      showStatus(err.message, "error");
+      const needsSettings = /No .*API key|Worker Proxy URL/i.test(err.message);
+      showStatus(
+        err.message,
+        "error",
+        needsSettings ? "Open Settings" : null,
+        needsSettings ? () => el.settingsBtn.click() : null
+      );
     } finally {
       el.scanImageBtn.disabled = false;
       el.scanImageBtn.textContent = "Scan Handwriting & Auto-Fix";
@@ -687,8 +707,53 @@
     el.settingModel.value = state.settings.model;
     el.settingLichessToken.value = state.settings.lichessToken;
     el.settingStudyId.value = state.settings.studyId;
+    el.settingsTestStatus.classList.add("hidden");
     syncSettingsVisibility();
     el.settingsModal.showModal();
+  });
+
+  el.testSettingsBtn.addEventListener("click", async () => {
+    const provider = el.settingProvider.value;
+    const proxyUrl = el.settingProxyUrl.value.trim();
+    const proxyPin = el.settingProxyPin.value.trim();
+    const apiKey = el.settingApiKey.value.trim();
+    const model = (el.settingModel.value.trim() || "gemini-3.8-flash");
+
+    const showTest = (msg, ok) => {
+      el.settingsTestStatus.textContent = msg;
+      el.settingsTestStatus.className = `status-banner ${ok ? "success" : "error"}`;
+      el.settingsTestStatus.classList.remove("hidden");
+    };
+
+    try {
+      if (provider === "proxy") {
+        if (!proxyUrl) return showTest("Enter your Cloudflare Worker URL first.", false);
+        const headers = { "Content-Type": "application/json" };
+        if (proxyPin) headers["X-App-Pin"] = proxyPin;
+        const resp = await fetch(proxyUrl, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ ping: true, model }),
+        });
+        const text = await resp.text();
+        if (resp.ok || (resp.status === 400 && text.includes("Missing imageBase64"))) {
+          return showTest("Connected to Cloudflare Worker! Passcode & CORS look good.", true);
+        }
+        return showTest(`Worker returned HTTP ${resp.status}: ${text}`, false);
+      }
+      if (!apiKey) return showTest("Paste your API key first.", false);
+      if (provider === "gemini") {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}`,
+          { headers: { "x-goog-api-key": apiKey } }
+        );
+        if (resp.ok) return showTest(`Gemini key works for ${model}!`, true);
+        return showTest(`Gemini returned HTTP ${resp.status}: ${await resp.text()}`, false);
+      }
+      showTest("OpenAI key format saved (tested on scan).", true);
+    } catch (err) {
+      showTest(`Connection failed: ${err.message}`, false);
+    }
   });
 
   el.saveSettingsBtn.addEventListener("click", () => {
