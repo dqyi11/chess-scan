@@ -1,13 +1,11 @@
 /**
  * Cloudflare Worker proxy for Handwritten Chess Scoresheet OCR.
  *
- * Keeps GEMINI_API_KEY safely on Cloudflare's servers so your iPad / GitHub Pages
- * app never stores or exposes an API key.
- *
- * Secrets / Environment Variables (set in Cloudflare Dashboard or `wrangler secret put`):
- * - GEMINI_API_KEY (required): Your Google AI Studio Gemini API key.
- * - APP_PIN        (optional): Shared family passcode checked against X-App-Pin header.
- * - ALLOWED_ORIGINS (optional): Comma-separated origins, e.g. "https://info.dqyi.org,https://dqyi11.github.io"
+ * Features:
+ * - Keeps GEMINI_API_KEY safely in Cloudflare Secrets.
+ * - Uses x-goog-api-key header (required for Google AQ. auth keys).
+ * - Automatically retries transient 429/500/503 spikes and falls back across Gemini models.
+ * - Optional APP_PIN checked against X-App-Pin header.
  */
 
 const SCORESHEET_PROMPT = `You are reading a photo of a handwritten chess scoresheet.
@@ -41,6 +39,17 @@ const ALLOWED_MODELS = new Set([
   "gemini-2.5-pro",
 ]);
 
+const FALLBACK_CHAIN = [
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+  "gemini-2.5-flash",
+  "gemini-flash-latest",
+];
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function corsHeaders(request, env) {
   const origin = request.headers.get("Origin") || "*";
   const configured = (env.ALLOWED_ORIGINS || "").trim();
@@ -72,6 +81,35 @@ function jsonResponse(data, status, headers) {
   });
 }
 
+async function callGeminiModel(model, imageBase64, mimeType, apiKey) {
+  const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const t0 = Date.now();
+  const resp = await fetch(geminiUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": apiKey,
+    },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [
+            { inline_data: { mime_type: mimeType, data: imageBase64 } },
+            { text: SCORESHEET_PROMPT },
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: "application/json",
+      },
+    }),
+  });
+  const elapsedMs = Date.now() - t0;
+  const rawRespText = await resp.text();
+  return { ok: resp.ok, status: resp.status, elapsedMs, rawRespText };
+}
+
 export default {
   async fetch(request, env) {
     const cors = corsHeaders(request, env);
@@ -79,11 +117,9 @@ export default {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: cors });
     }
-
     if (request.method !== "POST") {
       return jsonResponse({ error: "Method not allowed. Use POST." }, 405, cors);
     }
-
     if (!env.GEMINI_API_KEY) {
       return jsonResponse({ error: "Server missing GEMINI_API_KEY secret." }, 500, cors);
     }
@@ -103,10 +139,10 @@ export default {
     }
 
     const requestedModel = String(body.model || "gemini-3.8-flash").trim();
-    const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : "gemini-3.8-flash";
+    const primaryModel = ALLOWED_MODELS.has(requestedModel) ? requestedModel : "gemini-3.8-flash";
 
     if (body.ping) {
-      return jsonResponse({ ok: true, model, pinProtected: Boolean(env.APP_PIN) }, 200, cors);
+      return jsonResponse({ ok: true, model: primaryModel, pinProtected: Boolean(env.APP_PIN) }, 200, cors);
     }
 
     const imageBase64 = String(body.imageBase64 || "").trim();
@@ -119,59 +155,64 @@ export default {
       return jsonResponse({ error: "Image payload too large." }, 413, cors);
     }
 
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-    const t0 = Date.now();
+    const modelsToTry = [primaryModel, ...FALLBACK_CHAIN.filter((m) => m !== primaryModel)];
+    const attempts = [];
+    let finalSuccess = null;
+    let lastFailure = null;
 
-    const upstream = await fetch(geminiUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": env.GEMINI_API_KEY,
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { inline_data: { mime_type: mimeType, data: imageBase64 } },
-              { text: SCORESHEET_PROMPT },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: "application/json",
-        },
-      }),
-    });
+    for (const model of modelsToTry) {
+      let res = await callGeminiModel(model, imageBase64, mimeType, env.GEMINI_API_KEY);
+      attempts.push({ model, status: res.status, elapsedMs: res.elapsedMs });
 
-    const elapsedMs = Date.now() - t0;
-    const rawRespText = await upstream.text();
+      if (!res.ok && (res.status === 503 || res.status === 429 || res.status === 500)) {
+        await sleep(650);
+        res = await callGeminiModel(model, imageBase64, mimeType, env.GEMINI_API_KEY);
+        attempts.push({ model, retry: true, status: res.status, elapsedMs: res.elapsedMs });
+      }
 
-    if (!upstream.ok) {
+      if (res.ok) {
+        finalSuccess = { model, res };
+        break;
+      }
+
+      lastFailure = { model, res };
+      // Stop immediately on auth/client errors that fallback won't fix
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        break;
+      }
+    }
+
+    if (!finalSuccess) {
+      const fail = lastFailure.res;
       return jsonResponse(
         {
-          error: `Gemini upstream error (${upstream.status})`,
-          upstreamStatus: upstream.status,
-          elapsedMs,
-          detail: rawRespText,
+          error: `Gemini upstream error (${fail.status})`,
+          upstreamStatus: fail.status,
+          attempts,
+          detail: fail.rawRespText,
         },
-        upstream.status,
+        fail.status,
         cors
       );
     }
 
     let rawModelText = "";
     try {
-      const parsedUpstream = JSON.parse(rawRespText);
+      const parsedUpstream = JSON.parse(finalSuccess.res.rawRespText);
       rawModelText = parsedUpstream?.candidates?.[0]?.content?.parts?.[0]?.text || "";
     } catch {
-      return jsonResponse({ error: "Failed to parse Gemini JSON response.", rawRespText }, 502, cors);
+      return jsonResponse(
+        { error: "Failed to parse Gemini JSON response.", attempts, rawRespText: finalSuccess.res.rawRespText },
+        502,
+        cors
+      );
     }
 
     return jsonResponse(
       {
-        model,
-        elapsedMs,
+        model: finalSuccess.model,
+        elapsedMs: finalSuccess.res.elapsedMs,
+        attempts,
         rawModelText,
       },
       200,

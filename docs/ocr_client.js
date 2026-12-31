@@ -112,7 +112,7 @@
     }
 
     const t0 = performance.now();
-    const resp = await fetch(WORKER_URL, {
+    let resp = await fetch(WORKER_URL, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -121,6 +121,20 @@
         model: chosenModel,
       }),
     });
+
+    // Brief client-side retry if Worker/Gemini hits a transient 503
+    if (resp.status === 503) {
+      await new Promise((r) => setTimeout(r, 900));
+      resp = await fetch(WORKER_URL, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          imageBase64: prepared.base64,
+          mimeType: prepared.mimeType,
+          model: chosenModel,
+        }),
+      });
+    }
 
     const elapsedMs = Math.round(performance.now() - t0);
     const respText = await resp.text();
@@ -141,6 +155,7 @@
         status: resp.status,
         elapsedMs,
         upstreamElapsedMs: json.elapsedMs,
+        attempts: json.attempts || null,
         imageStats: prepared.stats,
         rawModelText: rawContent,
       },
