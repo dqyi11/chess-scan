@@ -24,7 +24,7 @@
     };
   }
 
-  function prepareImageDataUrl(fileOrDataUrl, rotationDeg = 0, maxDim = 2048) {
+  function prepareImageDataUrl(fileOrDataUrl, rotationDeg = 0, maxDim = 1600) {
     return new Promise((resolve, reject) => {
       const loadSrc = (src, origSize) => {
         const img = new Image();
@@ -54,7 +54,7 @@
           const drawH = swap ? targetW : targetH;
           ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
 
-          const dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
           const base64 = dataUrl.split(",", 2)[1];
           resolve({
             dataUrl,
@@ -104,6 +104,24 @@
     throw new Error(`HTTP ${resp.status}: ${text}`);
   }
 
+  function abortableSleep(ms, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal && signal.aborted) {
+        reject(new DOMException("Aborted", "AbortError"));
+        return;
+      }
+      const id = setTimeout(() => {
+        if (signal) signal.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      const onAbort = () => {
+        clearTimeout(id);
+        reject(new DOMException("Aborted", "AbortError"));
+      };
+      if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
   async function scanScoresheetClient(prepared, settings = {}, options = {}) {
     const chosenModel = (settings.model || "gemini-3.8-flash").trim();
     const headers = { "Content-Type": "application/json" };
@@ -114,22 +132,8 @@
     const onStage = typeof options.onStage === "function" ? options.onStage : () => {};
     const t0 = performance.now();
 
-    let resp = await fetch(WORKER_URL, {
-      method: "POST",
-      headers,
-      signal: options.signal,
-      body: JSON.stringify({
-        imageBase64: prepared.base64,
-        mimeType: prepared.mimeType,
-        model: chosenModel,
-      }),
-    });
-
-    // Brief client-side retry if Worker/Gemini hits a transient 503
-    if (resp.status === 503) {
-      onStage("Model busy — retrying with backup Gemini model...");
-      await new Promise((r) => setTimeout(r, 900));
-      resp = await fetch(WORKER_URL, {
+    const doRequest = () =>
+      fetch(WORKER_URL, {
         method: "POST",
         headers,
         signal: options.signal,
@@ -139,12 +143,42 @@
           model: chosenModel,
         }),
       });
+
+    let resp = await doRequest();
+
+    // If Worker/Gemini is throttled or busy (429/503), wait with backoff and retry the same flow
+    const clientBackoffs = [3500, 6500];
+    for (let i = 0; i < clientBackoffs.length && (resp.status === 503 || resp.status === 429); i++) {
+      const waitSec = (clientBackoffs[i] / 1000).toFixed(1);
+      onStage(`Gemini busy (${resp.status}) — waiting ${waitSec}s & retrying...`);
+      await abortableSleep(clientBackoffs[i], options.signal);
+      onStage(`Retrying ${chosenModel} (attempt ${i + 2})...`);
+      resp = await doRequest();
     }
 
     const elapsedMs = Math.round(performance.now() - t0);
     const respText = await resp.text();
     if (!resp.ok) {
-      const err = new Error(`Worker ${resp.status} (${elapsedMs}ms): ${respText}`);
+      let friendly = `Worker ${resp.status} (${elapsedMs}ms): ${respText}`;
+      try {
+        const errJson = JSON.parse(respText);
+        const attemptsStr = Array.isArray(errJson.attempts)
+          ? ` after ${errJson.attempts.length} attempt(s) [${errJson.attempts.map((a) => `${a.model}:${a.status}`).join(", ")}]`
+          : "";
+        let innerMsg = errJson.error || `HTTP ${resp.status}`;
+        if (errJson.detail) {
+          try {
+            const inner = JSON.parse(errJson.detail);
+            if (inner?.error?.message) innerMsg = inner.error.message;
+          } catch {
+            // keep outer message
+          }
+        }
+        friendly = `Gemini error (${resp.status})${attemptsStr}: ${innerMsg}`;
+      } catch {
+        // raw text fallback
+      }
+      const err = new Error(friendly);
       err.status = resp.status;
       throw err;
     }

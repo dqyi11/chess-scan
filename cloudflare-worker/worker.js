@@ -4,7 +4,8 @@
  * Features:
  * - Keeps GEMINI_API_KEY safely in Cloudflare Secrets.
  * - Uses x-goog-api-key header (required for Google AQ. auth keys).
- * - Automatically retries transient 429/500/503 spikes and falls back across Gemini models.
+ * - Waits with exponential backoff + jitter on transient 429/500/503 responses
+ *   before falling back across Gemini models.
  * - Optional APP_PIN checked against X-App-Pin header.
  */
 
@@ -41,13 +42,21 @@ const ALLOWED_MODELS = new Set([
 
 const FALLBACK_CHAIN = [
   "gemini-3.8-flash",
-  "gemini-3.6-flash",
   "gemini-2.5-flash",
+  "gemini-3.6-flash",
   "gemini-flash-latest",
 ];
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function backoffWithJitter(baseMs, retryAfterHeader) {
+  const retrySec = Number(retryAfterHeader);
+  if (Number.isFinite(retrySec) && retrySec > 0 && retrySec <= 12) {
+    return Math.round(retrySec * 1000 + Math.random() * 400);
+  }
+  return Math.round(baseMs + Math.random() * 500);
 }
 
 function corsHeaders(request, env) {
@@ -107,7 +116,13 @@ async function callGeminiModel(model, imageBase64, mimeType, apiKey) {
   });
   const elapsedMs = Date.now() - t0;
   const rawRespText = await resp.text();
-  return { ok: resp.ok, status: resp.status, elapsedMs, rawRespText };
+  return {
+    ok: resp.ok,
+    status: resp.status,
+    retryAfter: resp.headers.get("Retry-After"),
+    elapsedMs,
+    rawRespText,
+  };
 }
 
 export default {
@@ -160,14 +175,21 @@ export default {
     let finalSuccess = null;
     let lastFailure = null;
 
-    for (const model of modelsToTry) {
-      let res = await callGeminiModel(model, imageBase64, mimeType, env.GEMINI_API_KEY);
-      attempts.push({ model, status: res.status, elapsedMs: res.elapsedMs });
+    for (let idx = 0; idx < modelsToTry.length; idx++) {
+      const model = modelsToTry[idx];
+      // Primary model gets two backoff retries (2s, 4.5s) before falling back;
+      // fallback models get one 2s retry if throttled/busy.
+      const retryDelays = idx === 0 ? [2000, 4500] : [2000];
 
-      if (!res.ok && (res.status === 503 || res.status === 429 || res.status === 500)) {
-        await sleep(650);
+      let res = await callGeminiModel(model, imageBase64, mimeType, env.GEMINI_API_KEY);
+      attempts.push({ model, attempt: 1, status: res.status, elapsedMs: res.elapsedMs });
+
+      for (let r = 0; r < retryDelays.length && !res.ok; r++) {
+        if (res.status !== 503 && res.status !== 429 && res.status !== 500) break;
+        const waitMs = backoffWithJitter(retryDelays[r], res.retryAfter);
+        await sleep(waitMs);
         res = await callGeminiModel(model, imageBase64, mimeType, env.GEMINI_API_KEY);
-        attempts.push({ model, retry: true, status: res.status, elapsedMs: res.elapsedMs });
+        attempts.push({ model, attempt: r + 2, waitedMs: waitMs, status: res.status, elapsedMs: res.elapsedMs });
       }
 
       if (res.ok) {
@@ -176,7 +198,6 @@ export default {
       }
 
       lastFailure = { model, res };
-      // Stop immediately on auth/client errors that fallback won't fix
       if (res.status === 400 || res.status === 401 || res.status === 403) {
         break;
       }
