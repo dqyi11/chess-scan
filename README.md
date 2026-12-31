@@ -4,7 +4,8 @@ A mobile/iPad-friendly web app that scans photos of handwritten chess scoresheet
 
 ## Live App (GitHub Pages)
 
-- **URL:** `https://dqyi11.github.io/chess-scoresheet-scanner/`
+- **URL:** `https://info.dqyi.org/chess/`
+- **Repository:** `https://github.com/dqyi11/chess`
 - Static client-side app in [`docs/`](docs/): runs directly in iPad Safari (can be added to Home Screen), with built-in **Debug Console** for inspecting image resizing, Vision OCR raw JSON, beam-search auto-correction traces, and Lichess API responses.
 - API keys (Gemini / OpenAI / optional Lichess token) are stored **only in your device's browser `localStorage`** via the **Settings** dialog—never committed to the repo.
 
