@@ -682,15 +682,37 @@
     setTimeout(() => (el.copyDebugBtn.textContent = "Copy Log"), 1500);
   });
 
-  // Settings modal
-  el.settingsBtn.addEventListener("click", () => {
+  // Settings modal (with fallback for browsers where <dialog>.showModal is unavailable)
+  function openSettingsModal() {
     el.settingProxyPin.value = state.settings.proxyPin;
     el.settingModel.value = state.settings.model;
     el.settingLichessToken.value = state.settings.lichessToken;
     el.settingStudyId.value = state.settings.studyId;
     el.settingsTestStatus.classList.add("hidden");
-    el.settingsModal.showModal();
-  });
+    if (typeof el.settingsModal.showModal === "function") {
+      if (!el.settingsModal.open) el.settingsModal.showModal();
+    } else {
+      el.settingsModal.setAttribute("open", "open");
+    }
+  }
+
+  function closeSettingsModal() {
+    if (typeof el.settingsModal.close === "function") {
+      el.settingsModal.close();
+    } else {
+      el.settingsModal.removeAttribute("open");
+    }
+  }
+
+  el.settingsBtn.addEventListener("click", openSettingsModal);
+
+  const closeSettingsBtn = document.getElementById("closeSettingsBtn");
+  if (closeSettingsBtn) {
+    closeSettingsBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      closeSettingsModal();
+    });
+  }
 
   el.testSettingsBtn.addEventListener("click", async () => {
     const proxyPin = el.settingProxyPin.value.trim();
@@ -722,13 +744,17 @@
     localStorage.setItem("css_study_id", state.settings.studyId);
 
     updateExportControls();
-    el.settingsModal.close();
+    closeSettingsModal();
     logDebug("Settings Saved", {
       hasFamilyPin: Boolean(state.settings.proxyPin),
       model: state.settings.model || "gemini-3.8-flash",
       hasLichessToken: Boolean(state.settings.lichessToken),
       studyId: state.settings.studyId || "(none)",
     });
+  });
+
+  window.addEventListener("error", (e) => {
+    logDebug("Runtime Error", `${e.message} (${e.filename}:${e.lineno})`, true);
   });
 
   updateExportControls();
